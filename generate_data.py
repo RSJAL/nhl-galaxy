@@ -29,7 +29,7 @@ DISPLAY_STATS = [
     ("ES TOI/GP",  "ES_TOI_GP",  ".1f"),
 ]
 
-N_NEIGHBOURS = 6
+N_NEIGHBOURS = 4
 N_COMPONENTS = 2
 
 df = pd.read_csv("data/players_clustered.csv").reset_index(drop=True)

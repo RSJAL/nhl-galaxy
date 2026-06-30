@@ -1,3 +1,17 @@
+const TEAM_NAMES = {
+  ANA: "Anaheim Ducks",     BOS: "Boston Bruins",        BUF: "Buffalo Sabres",
+  CGY: "Calgary Flames",    CAR: "Carolina Hurricanes",  CHI: "Chicago Blackhawks",
+  COL: "Colorado Avalanche",CBJ: "Columbus Blue Jackets", DAL: "Dallas Stars",
+  DET: "Detroit Red Wings", EDM: "Edmonton Oilers",      FLA: "Florida Panthers",
+  LAK: "Los Angeles Kings", MIN: "Minnesota Wild",        MTL: "Montréal Canadiens",
+  NSH: "Nashville Predators",NJD: "New Jersey Devils",   NYI: "New York Islanders",
+  NYR: "New York Rangers",  OTT: "Ottawa Senators",      PHI: "Philadelphia Flyers",
+  PIT: "Pittsburgh Penguins",SJS: "San Jose Sharks",     SEA: "Seattle Kraken",
+  STL: "St. Louis Blues",   TBL: "Tampa Bay Lightning",  TOR: "Toronto Maple Leafs",
+  UTA: "Utah Hockey Club",  VAN: "Vancouver Canucks",    VGK: "Vegas Golden Knights",
+  WSH: "Washington Capitals",WPG: "Winnipeg Jets",
+};
+
 const ARCHETYPE_COLORS = {
   "F Defensive Forward":    "#81c784",
   "F Producer":             "#ce93d8",
@@ -14,6 +28,7 @@ const SEL_R      = 8;
 const NB_R       = 6.5;
 
 let players      = [];
+let connections  = [];   // connections[i] = array of player ids connected to player i (bidirectional)
 let statRanges   = {};
 let selectedIdx  = null;
 let filterStrat  = null;
@@ -38,6 +53,14 @@ const zoom = d3.zoom()
   });
 
 svg.call(zoom);
+
+function applyTranslateExtent() {
+  const pad = 200;
+  zoom.translateExtent([
+    [d3.min(players, d => d.sx) - pad, d3.min(players, d => d.sy) - pad],
+    [d3.max(players, d => d.sx) + pad, d3.max(players, d => d.sy) + pad]
+  ]);
+}
 
 // ── rink background ───────────────────────────────────────────────────────────
 
@@ -187,7 +210,7 @@ function jitterNodes() {
   });
 }
 
-// ── neighbour counts: scale 6→3 with distance from archetype centroid ─────────
+// ── neighbour counts: scale 3→1 with distance from archetype centroid ─────────
 
 function computeNeighbourCounts() {
   const groups = d3.group(players, d => d.strat);
@@ -198,9 +221,28 @@ function computeNeighbourCounts() {
     const maxDist = d3.max(group, d => d._dist) || 1;
     group.forEach(p => {
       const t = p._dist / maxDist;
-      p.nLinks = Math.round(6 - 3 * t);
+      p.nLinks = Math.round(4 - 2 * t);
       delete p._dist;
     });
+  });
+}
+
+// ── bidirectional connection map ──────────────────────────────────────────────
+
+function buildConnections() {
+  connections = players.map(() => new Set());
+  players.forEach(p => {
+    p.neighbours.slice(0, p.nLinks).forEach(ni => {
+      connections[p.id].add(ni);
+      connections[ni].add(p.id);
+    });
+  });
+  connections = connections.map(s => [...s]);
+
+  // Hard-coded connections
+  [[351, 378]].forEach(([a, b]) => {
+    if (!connections[a].includes(b)) connections[a].push(b);
+    if (!connections[b].includes(a)) connections[b].push(a);
   });
 }
 
@@ -210,7 +252,7 @@ function drawBackgroundWeb() {
   edgeBgLayer.selectAll("line").remove();
   const seen = new Set();
   players.forEach(p => {
-    p.neighbours.slice(0, p.nLinks ?? 6).forEach(ni => {
+    connections[p.id].forEach(ni => {
       const key = Math.min(p.id, ni) + "_" + Math.max(p.id, ni);
       if (seen.has(key)) return;
       seen.add(key);
@@ -233,12 +275,11 @@ function clearEdges() {
 
 function drawEdges(idx) {
   clearEdges();
-  const p = players[idx];
-  p.neighbours.slice(0, p.nLinks ?? 6).forEach(ni => {
+  connections[idx].forEach(ni => {
     const nb = players[ni];
     edgeLayer.append("line")
       .attr("class", "edge visible")
-      .attr("x1", p.sx).attr("y1", p.sy)
+      .attr("x1", players[idx].sx).attr("y1", players[idx].sy)
       .attr("x2", nb.sx).attr("y2", nb.sy)
       .attr("stroke", ARCHETYPE_COLORS[nb.strat] ?? "#ffffff");
   });
@@ -248,8 +289,7 @@ function drawEdges(idx) {
 
 function activeLinks() {
   if (selectedIdx === null) return [];
-  const p = players[selectedIdx];
-  return p.neighbours.slice(0, p.nLinks ?? 6);
+  return connections[selectedIdx];
 }
 
 // ── node visual state ─────────────────────────────────────────────────────────
@@ -309,7 +349,7 @@ function hideComparison() {
 function showCard(idx) {
   const p     = players[idx];
   const color = ARCHETYPE_COLORS[p.strat] ?? "#888";
-  const nbHtml = p.neighbours.slice(0, p.nLinks ?? 6).map(ni => {
+  const nbHtml = connections[idx].map(ni => {
     const nb = players[ni];
     const nc = ARCHETYPE_COLORS[nb.strat] ?? "#888";
     return `<span class="nb-chip" data-idx="${ni}" style="border-color:${nc};color:${nc}">${nb.name}</span>`;
@@ -329,6 +369,10 @@ function showCard(idx) {
     </div>`;
   }).join("");
 
+  const teamMatch = p.headshot && p.headshot.match(/\/([A-Z]+)\/\d+\.png/);
+  const teamCode  = teamMatch ? teamMatch[1] : "";
+  const teamName  = TEAM_NAMES[teamCode] || teamCode;
+
   const headshotHtml = p.headshot
     ? `<img class="card-headshot" src="${p.headshot}" alt="${p.name}" />`
     : `<div class="card-headshot card-headshot-blank" style="border-color:${color}"></div>`;
@@ -342,7 +386,7 @@ function showCard(idx) {
       ${headshotHtml}
       <div class="card-info">
         <div class="card-name">${p.name}</div>
-        <div class="card-meta">${p.pos} · ${p.group} · ${p.nation}</div>
+        <div class="card-meta">${p.pos} · ${p.nation}${teamName ? ' · ' + teamName : ''}</div>
         <div class="card-arch" style="color:${color}">${p.strat}</div>
         ${profileLink}
       </div>
@@ -490,7 +534,9 @@ window.addEventListener("resize", () => {
   // drawRink();
   buildScales(players);
   jitterNodes();
+  applyTranslateExtent();
   computeNeighbourCounts();
+  buildConnections();
   drawBackgroundWeb();
   nodeLayer.selectAll("circle.node")
     .attr("cx", d => d.sx)
@@ -500,7 +546,7 @@ window.addEventListener("resize", () => {
 
 // ── init ──────────────────────────────────────────────────────────────────────
 
-fetch("data/players.json")
+fetch("data/players.json?v=3")
   .then(r => { if (!r.ok) throw new Error("fetch failed: " + r.status); return r.json(); })
   .then(data => {
     players    = data.players;
@@ -508,7 +554,8 @@ fetch("data/players.json")
     // drawRink();  // TODO: rink background — needs better zoom/parallax integration
     buildScales(players);
     jitterNodes();
-    computeNeighbourCounts();
+    applyTranslateExtent();
+    buildConnections();
     drawBackgroundWeb();
     buildScene();
   })
